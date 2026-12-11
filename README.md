@@ -1,23 +1,17 @@
 # Triply
 
-A responsive TripPlanning landing page with a purple glass interface, light and dark themes, and a sign-in-first trip form.
+A responsive trip-planning page with a purple glass interface, dark and light themes, Google sign-in through Firebase Authentication, and UID-scoped trip records in Firestore.
 
-## Run locally
+## Connect your Firebase project
 
-Open `index.html` in a browser or serve this folder with any static web server.
+1. In Firebase Console, open **Project settings → General → Your apps**. Register a **Web app** if you have not already, and copy its `apiKey`, `authDomain`, `projectId`, and `appId` values into `firebaseConfig` near the top of `app.js`.
+2. Under **Authentication → Sign-in method**, enable **Google**. In **Authentication → Settings → Authorized domains**, add the host where you run the site (for local testing, `localhost`).
+3. In **Firestore Database → Rules**, publish the contents of [`firestore.rules`](firestore.rules). The rules only allow a signed-in person to access trips inside their own `users/{uid}/trips` path.
+4. Serve the folder from a local web server or deploy it to a static host. ES module imports and Firebase Auth popups need an HTTP(S) origin; opening the HTML file directly may not work.
+5. Open the site, sign in with Google, fill in the five trip fields, then select **Let’s plan**. Trips save to `users/{your Firebase UID}/trips` and appear in the saved trips list.
 
-## Connect Google sign-in
+The Firebase web config, including the web `apiKey`, identifies the project and is not a service-account secret. Keep service-account JSON and private keys out of the browser and repository. Firestore security rules, not the client configuration, protect the trip data.
 
-The sign-in dialog is deliberately gated until a Google OAuth client ID is provided. The browser code can start Google's authorization-code flow, but an authorization code must be exchanged on a trusted server. A production app also needs server-side session validation and a database that associates each trip with the verified Google account.
+## Local development
 
-After creating a Google OAuth 2.0 Web application client and configuring its authorized JavaScript origin and redirect URI, add the client ID as a meta tag in `index.html`:
-
-```html
-<meta name="google-client-id" content="YOUR_GOOGLE_OAUTH_CLIENT_ID" />
-```
-
-Keep the OAuth client secret on the server. Do not put it in this page or in `app.js`. The sign-in button remains inactive until the client ID exists. The current page does not store trip data or claim to authenticate a user on its own.
-
-## Create trips
-
-Trip creation requires a backend endpoint and signed-in session. The page includes the requested trip name, start place, destination, departure date, and return date fields as a locked preview for the sign-in-first flow. Enable and submit these fields only after the server verifies the user's session; validate dates and save trips under that verified user ID.
+No build step is needed. From this folder, start a static server, for example `python -m http.server 8000`, and visit `http://localhost:8000`.
