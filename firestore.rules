@@ -1,38 +1,82 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /users/{userId}/trips/{tripId} {
-      // Users can only read and write trips in their own UID-scoped collection.
-      allow read, delete: if request.auth != null && request.auth.uid == userId;
-      allow create: if request.auth != null
-        && request.auth.uid == userId
-        && request.resource.data.ownerUid == request.auth.uid
-        && request.resource.data.keys().hasOnly([
-          'name', 'startPlace', 'endPlace', 'startDate', 'endDate', 'ownerUid', 'createdAt'
-        ])
-        && request.resource.data.name is string
-        && request.resource.data.name.size() > 0
-        && request.resource.data.name.size() <= 80
-        && request.resource.data.startPlace is string
-        && request.resource.data.startPlace.size() > 0
-        && request.resource.data.startPlace.size() <= 120
-        && request.resource.data.endPlace is string
-        && request.resource.data.endPlace.size() > 0
-        && request.resource.data.endPlace.size() <= 120
-        && request.resource.data.startDate is string
-        && request.resource.data.endDate is string
-        && request.resource.data.createdAt == request.time;
-      allow update: if request.auth != null
-        && request.auth.uid == userId
-        && resource.data.ownerUid == request.auth.uid
-        && request.resource.data.ownerUid == request.auth.uid
-        && request.resource.data.keys().hasOnly([
-          'name', 'startPlace', 'endPlace', 'startDate', 'endDate', 'ownerUid', 'createdAt'
-        ]);
+    function signedIn() { return request.auth != null; }
+    function tripPath(tripId) { return /databases/$(database)/documents/trips/$(tripId); }
+    function isMember(tripId) {
+      return signedIn() && exists(tripPath(tripId))
+        && get(tripPath(tripId)).data.members[request.auth.uid] != null;
     }
-    // Deny access to every path that is not explicitly allowed above.
-    match /{document=**} {
-      allow read, write: if false;
+    function isAdmin(tripId) {
+      return signedIn() && exists(tripPath(tripId))
+        && get(tripPath(tripId)).data.adminUid == request.auth.uid;
     }
+    match /trips/{tripId} {
+      allow get, list: if resource.data.visibility == 'public' || isMember(tripId);
+      allow create: if signedIn()
+        && request.resource.data.adminUid == request.auth.uid
+        && request.resource.data.members[request.auth.uid] != null
+        && request.resource.data.banned is map
+        && request.resource.data.joinCode is string
+        && request.resource.data.joinCode.matches('^[0-9]{12}$')
+        && request.resource.data.visibility in ['public', 'private']
+        && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 80
+        && request.resource.data.startPlace is string && request.resource.data.startPlace.size() > 0 && request.resource.data.startPlace.size() <= 120
+        && request.resource.data.endPlace is string && request.resource.data.endPlace.size() > 0 && request.resource.data.endPlace.size() <= 120
+        && request.resource.data.keys().hasOnly(['name','startPlace','endPlace','startDate','endDate','visibility','adminUid','joinCode','members','banned','createdAt'])
+        && request.resource.data.createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/tripCodes/$(request.resource.data.joinCode))
+        && getAfter(/databases/$(database)/documents/tripCodes/$(request.resource.data.joinCode)).data.tripId == tripId
+        && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/memberships/$(tripId));
+      allow update: if signedIn() && (
+        (resource.data.adminUid == request.auth.uid
+          && request.resource.data.adminUid in request.resource.data.members
+          && request.resource.data.members[request.resource.data.adminUid] != null
+          && existsAfter(/databases/$(database)/documents/users/$(request.resource.data.adminUid)/memberships/$(tripId))
+          && request.resource.data.joinCode == resource.data.joinCode
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members','banned','adminUid','name','startPlace','endPlace','startDate','endDate','visibility']))
+        ||
+        (resource.data.members[request.auth.uid] != null
+          && resource.data.adminUid != request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members'])
+          && request.resource.data.members[request.auth.uid] == null
+          && request.resource.data.adminUid == resource.data.adminUid
+          && !existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/memberships/$(tripId)))
+        ||
+        ((resource.data.visibility == 'public' || request.resource.data.joinCode == resource.data.joinCode)
+          && resource.data.banned[request.auth.uid] != true
+          && resource.data.members[request.auth.uid] == null
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members'])
+          && request.resource.data.members[request.auth.uid] != null
+          && request.resource.data.adminUid == resource.data.adminUid
+          && request.resource.data.joinCode == resource.data.joinCode
+          && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/memberships/$(tripId)))
+      );
+      allow delete: if isAdmin(tripId) && !existsAfter(tripPath(tripId));
+    }
+    match /tripCodes/{code} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create: if signedIn() && code.matches('^[0-9]{12}$')
+        && request.resource.data.keys().hasOnly(['tripId','createdAt'])
+        && request.resource.data.tripId is string && request.resource.data.createdAt == request.time
+        && existsAfter(tripPath(request.resource.data.tripId))
+        && getAfter(tripPath(request.resource.data.tripId)).data.adminUid == request.auth.uid
+        && getAfter(tripPath(request.resource.data.tripId)).data.joinCode == code;
+      allow update: if false;
+      allow delete: if signedIn() && get(tripPath(resource.data.tripId)).data.adminUid == request.auth.uid
+        && !existsAfter(tripPath(resource.data.tripId));
+    }
+    match /users/{userId}/memberships/{tripId} {
+      allow get, list: if signedIn() && request.auth.uid == userId;
+      allow create: if signedIn() && request.auth.uid == userId && existsAfter(tripPath(tripId))
+        && getAfter(tripPath(tripId)).data.members[userId] != null;
+      allow delete: if signedIn() && (request.auth.uid == userId || isAdmin(tripId))
+          && exists(tripPath(tripId)) && get(tripPath(tripId)).data.members[userId] != null
+          && getAfter(tripPath(tripId)).data.members[userId] == null;
+      allow update: if false;
+    }
+    match /{document=**} { allow read, write: if false; }
   }
 }
